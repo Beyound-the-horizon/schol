@@ -9,7 +9,7 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 
 # API Configuration
 API_V1_PREFIX = "/api/v1"
-PROJECT_NAME = "Scholarship AI Intelligence API"
+PROJECT_NAME = "Schols API"
 
 # Allowed CORS Origins (Vite React frontend, local dev, preview domains)
 ALLOWED_ORIGINS = [

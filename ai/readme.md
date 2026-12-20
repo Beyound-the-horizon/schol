@@ -1,6 +1,6 @@
-# Scholarship AI Intelligence API Documentation
+# Schols API Documentation
 
-The **Scholarship AI Intelligence API** is the AI reasoning layer that sits on top of your scholarship database. Built with **FastAPI**, **Google Gemini 3.8 Flash**, and **Supabase PostgreSQL**, it analyzes raw scholarship data to generate structured, actionable application roadmaps for students.
+The **Schols API** is the AI reasoning layer that sits on top of your scholarship database. Built with **FastAPI**, **Google Gemini**, and **Supabase PostgreSQL**, it analyzes raw scholarship data to generate structured, actionable application roadmaps for students.
 
 ---
 
@@ -8,7 +8,7 @@ The **Scholarship AI Intelligence API** is the AI reasoning layer that sits on t
 
 ### Base URLs
 - **Local Development**: `http://localhost:8000`
-- **Vercel Production**: `https://<your-vercel-deployment>.vercel.app`
+- **Vercel Production**: `https://schol-api.vercel.app/`
 - **API Prefix**: All core scholarship routes are prefixed with `/api/v1`.
 
 ### Interactive Documentation
@@ -17,7 +17,7 @@ FastAPI provides automatic interactive API documentation:
 - **ReDoc**: [`/redoc`](http://localhost:8000/redoc) (clean, human-readable specification)
 
 ### CORS Policy
-Cross-Origin Resource Sharing is enabled for all origins (`*`), allowing your React frontend ([`schol-tau.vercel.app`](https://schol-tau.vercel.app/)) and local Vite development (`localhost:5173`) to call the API without proxy or CORS issues.
+Cross-Origin Resource Sharing is enabled for all origins (`*`), allowing your React frontend ([`schol-api.vercel.app`](https://schol-api.vercel.app/)) and local Vite development (`localhost:5173`) to call the API without proxy or CORS issues.
 
 ---
 

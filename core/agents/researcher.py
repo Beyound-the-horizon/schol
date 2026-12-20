@@ -4,7 +4,13 @@ from typing import Any
 from dotenv import load_dotenv, find_dotenv
 from google import genai
 from google.genai import types
-from tenacity import retry, stop_after_attempt, wait_exponential
+from google.genai.errors import ClientError, ServerError
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+
+try:
+    from core.agents.errors import QuotaExhausted
+except ImportError:
+    from agents.errors import QuotaExhausted
 
 load_dotenv(find_dotenv())
 
@@ -50,6 +56,7 @@ For the requested scholarship:
 
 
 @retry(
+    retry=retry_if_exception_type(ServerError),
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=2, min=2, max=10),
     reraise=True,
@@ -67,15 +74,20 @@ Provide a comprehensive, factual research report citing the official sources."""
 
     model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
-    response = client.models.generate_content(
-        model=model_name,
-        contents=user_query,
-        config=types.GenerateContentConfig(
-            system_instruction=RESEARCH_SYSTEM_PROMPT,
-            tools=[types.Tool(google_search=types.GoogleSearch())],
-            temperature=0.0,
-        ),
-    )
+    try:
+        response = client.models.generate_content(
+            model=model_name,
+            contents=user_query,
+            config=types.GenerateContentConfig(
+                system_instruction=RESEARCH_SYSTEM_PROMPT,
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                temperature=0.0,
+            ),
+        )
+    except ClientError as e:
+        if e.code == 429:
+            raise QuotaExhausted(str(e)) from e
+        raise
 
     # Extract source URLs and search queries from grounding metadata
     sources = []

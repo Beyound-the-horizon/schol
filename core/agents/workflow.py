@@ -5,12 +5,14 @@ from typing import Any
 try:
     from core.tools.catalog_reader import fetch_curated_scholarships
     from core.tools.db import select_daily_batch
+    from core.agents.errors import QuotaExhausted
     from core.agents.researcher import research_scholarship
     from core.agents.structurer import structure_scholarship
     from core.agents.writer import write_scholarship
 except ImportError:
     from tools.catalog_reader import fetch_curated_scholarships
     from tools.db import select_daily_batch
+    from agents.errors import QuotaExhausted
     from agents.researcher import research_scholarship
     from agents.structurer import structure_scholarship
     from agents.writer import write_scholarship
@@ -50,6 +52,7 @@ def run_autonomous_cycle(doc_url: str | None = None, limit: int = 5) -> dict[str
     created_count = 0
     updated_count = 0
     failed_count = 0
+    aborted: str | None = None
 
     # Execute pipeline per scholarship with fault isolation
     for idx, target in enumerate(batch, 1):
@@ -99,6 +102,14 @@ def run_autonomous_cycle(doc_url: str | None = None, limit: int = 5) -> dict[str
             if idx < len(batch):
                 time.sleep(delay)
 
+        except QuotaExhausted as e:
+            failed_count += 1
+            aborted = "quota_exhausted"
+            skipped = len(batch) - idx
+            results.append({"name": target_name, "status": "quota_exhausted", "error": str(e)})
+            print(f"  [QUOTA] Gemini quota exhausted, aborting cycle: {e}")
+            print(f"  [QUOTA] Skipping remaining {skipped} item(s) in this batch.")
+            break
         except Exception as e:
             failed_count += 1
             print(f"  [ERROR] Error processing '{target_name}': {type(e).__name__}: {e}")
@@ -106,7 +117,7 @@ def run_autonomous_cycle(doc_url: str | None = None, limit: int = 5) -> dict[str
             # Cooling off on error to recover from any API quota or network blip
             time.sleep(int(os.getenv("AGENT_ERROR_DELAY_SECONDS", "5")))
 
-    summary = {
+    summary: dict[str, Any] = {
         "total_catalog": len(catalog),
         "batch_size": len(batch),
         "created": created_count,
@@ -114,6 +125,8 @@ def run_autonomous_cycle(doc_url: str | None = None, limit: int = 5) -> dict[str
         "failed": failed_count,
         "details": results,
     }
+    if aborted:
+        summary["aborted"] = aborted
 
     print("\n=======================================================")
     print("[COMPLETED] Autonomous Cycle Completed!")

@@ -60,6 +60,10 @@ def main():
 
             summary = run_autonomous_cycle(doc_url=args.doc_url, limit=args.limit)
 
+    if summary.get("aborted") == "quota_exhausted":
+        print("[Runner] [QUOTA] Cycle aborted early due to Gemini API quota exhaustion (429 RESOURCE_EXHAUSTED).")
+        sys.exit(2)
+
     if summary.get("failed", 0) > 0 and summary.get("created", 0) == 0 and summary.get("updated", 0) == 0:
         print("[Runner] Warning: No records were created or updated in this cycle.")
         sys.exit(1)

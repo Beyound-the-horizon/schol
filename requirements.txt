@@ -1,6 +1,8 @@
 google-genai>=1.0.0
 langchain-google-genai>=2.0.0
 langchain>=0.3.0
+tavily-python>=0.8.5
+langchain-tavily>=0.2.18
 pydantic
 pydantic-settings
 sqlalchemy>=2.0.0

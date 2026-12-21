@@ -36,6 +36,7 @@ Navigate to **Settings ➔ Secrets and variables ➔ Actions ➔ New repository 
 | `DB_PORT` | Pooler Port | `5432` (or `6543`) |
 | `DB_NAME` | Database Name | `postgres` |
 | `GOOGLE_GEMINI_API` | Google Gemini API Key | `AIzaSy...` |
+| `TAVILY_API_KEY` | Tavily Search API Key | `tvly-...` |
 | `SCHOLARSHIP_CATALOG_URL` | *(Optional)* Google Doc list URL | `https://docs.google.com/document/d/...` |
 
 ### Option B: Using a Single `DATABASE_URL` Secret

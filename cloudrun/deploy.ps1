@@ -33,7 +33,7 @@ gcloud run jobs deploy $JobName `
     --cpu 1 `
     --memory 1Gi `
     --set-env-vars "AGENT_DELAY_SECONDS=3,AGENT_ERROR_DELAY_SECONDS=5" `
-    --set-secrets "GOOGLE_GEMINI_API=GOOGLE_GEMINI_API:latest,user=DB_USER:latest,password=DB_PASSWORD:latest,host=DB_HOST:latest,dbname=DB_NAME:latest,port=DB_PORT:latest" `
+    --set-secrets "GOOGLE_GEMINI_API=GOOGLE_GEMINI_API:latest,TAVILY_API_KEY=TAVILY_API_KEY:latest,user=DB_USER:latest,password=DB_PASSWORD:latest,host=DB_HOST:latest,dbname=DB_NAME:latest,port=DB_PORT:latest" `
     --project $ProjectId
 
 Write-Host "[3/3] Setting up Cloud Scheduler automatic trigger ($CronSchedule)..." -ForegroundColor Yellow

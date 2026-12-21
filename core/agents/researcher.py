@@ -5,6 +5,7 @@ from dotenv import load_dotenv, find_dotenv
 from google import genai
 from google.genai import types
 from google.genai.errors import ClientError, ServerError
+from tavily import TavilyClient
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 try:
@@ -21,19 +22,26 @@ api_key = os.getenv("GOOGLE_GEMINI_API") or os.getenv("GEMINI_API_KEY")
 if not api_key:
     raise ValueError("GOOGLE_GEMINI_API is missing from .env")
 
+tavily_api_key = os.getenv("TAVILY_API_KEY")
+if not tavily_api_key:
+    raise ValueError("TAVILY_API_KEY is missing from .env")
+
 # Specify v1beta API version explicitly in HttpOptions
 client = genai.Client(
     api_key=api_key,
     http_options=types.HttpOptions(api_version="v1beta"),
 )
 
+tavily_client = TavilyClient(api_key=tavily_api_key)
+
 DEFAULT_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MAX_RESULT_CONTENT_CHARS = 2000
 
 RESEARCH_SYSTEM_PROMPT = """You are an elite, meticulous academic scholarship research agent.
-Your objective is to perform real-time web research using Google Search to gather verified facts for an official scholarship program.
+Your objective is to extract and synthesize verified facts for an official scholarship program using ONLY the provided search results.
 
 For the requested scholarship:
-1. Search specifically for the OFFICIAL scholarship provider or university portal (avoid unofficial third-party aggregator blogs).
+1. Use ONLY the provided search results as your source material. Prefer official scholarship provider or university portal sources over unofficial third-party aggregator blogs.
 2. Gather verified details for the current or upcoming application cycle (2026 / 2027 / 2028 intake):
    - Official Scholarship Name and Awarding Provider / Government
    - Host Country and Degree Levels covered (Master's, PhD, Undergraduate, Postdoc)
@@ -48,10 +56,10 @@ For the requested scholarship:
    - Application Fee (Free vs fee)
    - Official Application Portal URL (Must be the primary official website)
 3. Integrity rules:
-   - NEVER hallucinate dates, GPA thresholds, or funding details.
-   - If a specific date or criteria for the upcoming intake is not yet announced, state clearly: "UNKNOWN / NOT YET ANNOUNCED".
+   - NEVER guess, invent, or hallucinate dates, GPA thresholds, or funding details.
+   - If a specific date, criterion, or detail is not found in the provided search results, mark it clearly as "NOT FOUND" (or "UNKNOWN / NOT YET ANNOUNCED" if the results indicate an upcoming cycle date is pending).
    - Distinguish past application cycles from upcoming cycles.
-   - Provide direct URLs to official pages where each fact was verified.
+   - Provide direct URLs from the provided search results where each fact was verified.
 """
 
 
@@ -63,14 +71,46 @@ For the requested scholarship:
 )
 def research_scholarship(target_name: str) -> dict[str, Any]:
     """
-    Autonomously research a single target scholarship using Gemini Flash
-    with native Google Search grounding.
+    Research a single target scholarship by fetching web results via Tavily
+    and passing them to Gemini Flash as plain prompt context.
     """
-    user_query = f"""Please perform deep web research on the following scholarship:
+    query = f"{target_name} scholarship official site eligibility deadline funding how to apply"
+    search_response = tavily_client.search(
+        query=query,
+        search_depth="basic",
+        max_results=10,
+    )
+    raw_results = (search_response or {}).get("results") or []
+
+    sources: list[str] = []
+    context_entries: list[str] = []
+    for idx, item in enumerate(raw_results, 1):
+        title = (item.get("title") or "").strip() or "Untitled"
+        url = (item.get("url") or "").strip()
+        content = (item.get("content") or "").strip()[:MAX_RESULT_CONTENT_CHARS]
+        if url:
+            sources.append(url)
+        context_entries.append(
+            f"{idx}. Title: {title}\n"
+            f"   URL: {url or 'NOT FOUND'}\n"
+            f"   Content: {content}"
+        )
+
+    if context_entries:
+        context_block = "\n\n".join(context_entries)
+    else:
+        context_block = "No search results were found for this query. State clearly in the report that nothing was found."
+
+    user_query = f"""Analyze the following scholarship using ONLY the provided search results below.
 Target: {target_name}
 
-Search for the official portal, upcoming deadlines, funding terms, eligibility criteria, and application requirements.
-Provide a comprehensive, factual research report citing the official sources."""
+Search Query: {query}
+
+=== PROVIDED SEARCH RESULTS (ONLY SOURCE MATERIAL) ===
+{context_block}
+=== END OF PROVIDED SEARCH RESULTS ===
+
+Using ONLY the source material above, provide a comprehensive, factual research report covering the official portal, upcoming deadlines, funding terms, eligibility criteria, and application requirements. Mark anything not found in the results as NOT FOUND and cite the source URLs."""
 
     model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
@@ -80,7 +120,6 @@ Provide a comprehensive, factual research report citing the official sources."""
             contents=user_query,
             config=types.GenerateContentConfig(
                 system_instruction=RESEARCH_SYSTEM_PROMPT,
-                tools=[types.Tool(google_search=types.GoogleSearch())],
                 temperature=0.0,
             ),
         )
@@ -89,24 +128,9 @@ Provide a comprehensive, factual research report citing the official sources."""
             raise QuotaExhausted(str(e)) from e
         raise
 
-    # Extract source URLs and search queries from grounding metadata
-    sources = []
-    queries = []
-    candidates = getattr(response, "candidates", [])
-    if candidates and len(candidates) > 0:
-        candidate = candidates[0]
-        grounding_meta = getattr(candidate, "grounding_metadata", None)
-        if grounding_meta:
-            queries = list(getattr(grounding_meta, "web_search_queries", []) or [])
-            chunks = getattr(grounding_meta, "grounding_chunks", []) or []
-            for chunk in chunks:
-                web = getattr(chunk, "web", None)
-                if web and getattr(web, "uri", None):
-                    sources.append(web.uri)
-
     return {
         "target_name": target_name,
         "report": response.text,
-        "sources": list(dict.fromkeys(sources)),  
-        "queries": queries,
+        "sources": list(dict.fromkeys(sources)),
+        "queries": [query],
     }

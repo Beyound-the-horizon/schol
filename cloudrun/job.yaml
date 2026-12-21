@@ -30,6 +30,11 @@ spec:
                     secretKeyRef:
                       name: GOOGLE_GEMINI_API
                       key: latest
+                - name: TAVILY_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: TAVILY_API_KEY
+                      key: latest
                 - name: user
                   valueFrom:
                     secretKeyRef:

@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 os.environ["GOOGLE_GEMINI_API"] = "test-dummy-key"
+os.environ["TAVILY_API_KEY"] = "test-dummy-tavily-key"
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -35,6 +36,7 @@ def test_researcher_429_raises_quota_exhausted_without_retry() -> None:
     err_429 = _make_client_error(429, "Quota exceeded", "RESOURCE_EXHAUSTED")
     with (
         patch.object(researcher.research_scholarship.retry, "wait", wait_none()),
+        patch.object(researcher.tavily_client, "search", return_value={"results": []}),
         patch.object(researcher.client.models, "generate_content", side_effect=err_429) as mock_gen,
     ):
         try:
@@ -52,6 +54,7 @@ def test_researcher_non_429_client_error_not_retried() -> None:
     err_400 = _make_client_error(400, "Invalid argument", "INVALID_ARGUMENT")
     with (
         patch.object(researcher.research_scholarship.retry, "wait", wait_none()),
+        patch.object(researcher.tavily_client, "search", return_value={"results": []}),
         patch.object(researcher.client.models, "generate_content", side_effect=err_400) as mock_gen,
     ):
         try:
@@ -68,6 +71,7 @@ def test_researcher_503_retries_three_times() -> None:
     err_503 = _make_server_error(503, "Service unavailable", "UNAVAILABLE")
     with (
         patch.object(researcher.research_scholarship.retry, "wait", wait_none()),
+        patch.object(researcher.tavily_client, "search", return_value={"results": []}),
         patch.object(researcher.client.models, "generate_content", side_effect=err_503) as mock_gen,
     ):
         try:

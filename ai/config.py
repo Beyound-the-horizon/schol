@@ -5,7 +5,7 @@ load_dotenv(find_dotenv())
 
 # LLM Configuration
 GEMINI_API_KEY = os.getenv("GOOGLE_GEMINI_API") or os.getenv("GEMINI_API_KEY")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 # API Configuration
 API_V1_PREFIX = "/api/v1"

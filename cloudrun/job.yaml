@@ -1,7 +1,7 @@
 apiVersion: run.googleapis.com/v1
 kind: Job
 metadata:
-  name: autonomous-scholarship-agent
+  name: schols
   annotations:
     run.googleapis.com/launch-stage: BETA
 spec:
@@ -15,7 +15,7 @@ spec:
         spec:
           timeoutSeconds: 900 # 15 minutes max execution
           containers:
-            - image: gcr.io/PROJECT_ID/autonomous-scholarship-agent:latest
+            - image: gcr.io/PROJECT_ID/schols:latest
               resources:
                 limits:
                   cpu: "1"

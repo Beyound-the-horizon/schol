@@ -1,10 +1,10 @@
-# Deployment Guide: Autonomous Scholarship Research Agents
+# Deployment Guide: Schols Agents
 
 This project provides two enterprise-grade, serverless deployment methods for running the scholarship research agent autonomously on a daily schedule, with full concurrency locks to protect against rate limits and duplicate executions.
 
 ---
 
-## ⚠️ Important: Supabase IPv4 vs. IPv6 (GitHub Actions & Serverless)
+## Important: Supabase IPv4 vs. IPv6 (GitHub Actions & Serverless)
 
 GitHub Actions runners operate on an **IPv4-only network**. 
 - Supabase's **Direct Connection** (`db.[project-ref].supabase.co`) resolves to an **IPv6-only** address (`2a05:d018:...`), causing `psycopg.OperationalError: Network is unreachable`.

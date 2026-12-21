@@ -1,4 +1,4 @@
-# Autonomous Scholarship Research Agent Container
+# Schols Agent Container
 FROM python:3.11-slim
 
 # Set environment variables

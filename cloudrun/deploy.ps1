@@ -1,7 +1,7 @@
-# Deploy Autonomous Scholarship Agent to Google Cloud Run Jobs (PowerShell)
+# Deploy Schols gent to Google Cloud Run Jobs (PowerShell)
 param(
     [string]$Region = "us-central1",
-    [string]$JobName = "autonomous-scholarship-agent",
+    [string]$JobName = "schols",
     [string]$CronSchedule = "0 6 * * *"
 )
 
@@ -17,7 +17,7 @@ if (-not $ProjectId) {
 }
 
 $ImageName = "gcr.io/$ProjectId/${JobName}:latest"
-$SchedulerJobName = "autonomous-agent-daily-trigger"
+$SchedulerJobName = "schols-daily-trigger"
 
 Write-Host "[1/3] Building image via Cloud Build..." -ForegroundColor Yellow
 gcloud builds submit --tag $ImageName . --project $ProjectId
@@ -49,7 +49,8 @@ if ($jobExists) {
         --http-method POST `
         --oauth-service-account-email $ServiceAccount `
         --project $ProjectId
-} else {
+}
+else {
     gcloud scheduler jobs create http $SchedulerJobName `
         --location $Region `
         --schedule $CronSchedule `

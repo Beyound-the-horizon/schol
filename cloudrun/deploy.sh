@@ -2,15 +2,15 @@
 set -e
 
 # ==============================================================================
-# Deploy Autonomous Scholarship Agent to Google Cloud Run Jobs & Cloud Scheduler
+# Deploy Schols Agent to Google Cloud Run Jobs & Cloud Scheduler
 # ==============================================================================
 
 # Configurations (customize as needed)
 PROJECT_ID=$(gcloud config get-value project)
 REGION="${REGION:-us-central1}"
-JOB_NAME="autonomous-scholarship-agent"
+JOB_NAME="schols"
 IMAGE_NAME="gcr.io/${PROJECT_ID}/${JOB_NAME}:latest"
-SCHEDULER_JOB_NAME="autonomous-agent-daily-trigger"
+SCHEDULER_JOB_NAME="schols-daily-trigger"
 CRON_SCHEDULE="0 6 * * *" # Daily at 06:00 UTC
 
 echo "========================================================"

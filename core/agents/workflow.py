@@ -4,15 +4,17 @@ from typing import Any
 
 try:
     from core.tools.catalog_reader import fetch_curated_scholarships
-    from core.tools.db import select_daily_batch
-    from core.agents.errors import QuotaExhausted
+    from core.tools.db import clear_failure, record_failure, select_daily_batch
+    from core.agents.errors import ModelUnavailable, QuotaExhausted, SearchProviderUnavailable
+    from core.agents.models import describe_models
     from core.agents.researcher import research_scholarship
     from core.agents.structurer import structure_scholarship
     from core.agents.writer import write_scholarship
 except ImportError:
     from tools.catalog_reader import fetch_curated_scholarships
-    from tools.db import select_daily_batch
-    from agents.errors import QuotaExhausted
+    from tools.db import clear_failure, record_failure, select_daily_batch
+    from agents.errors import ModelUnavailable, QuotaExhausted, SearchProviderUnavailable
+    from agents.models import describe_models
     from agents.researcher import research_scholarship
     from agents.structurer import structure_scholarship
     from agents.writer import write_scholarship
@@ -24,11 +26,12 @@ def run_autonomous_cycle(doc_url: str | None = None, limit: int = 5) -> dict[str
     1. Fetches the live curated numbered list from the online Google Doc.
     2. Selects up to `limit` scholarships (prioritizing new entries, then oldest verified).
     3. Iterates through each scholarship:
-       Researcher (Gemini + Search) ➔ Structurer (Schema + Pydantic) ➔ Writer (Supabase).
+       Researcher (Tavily search + Gemini) -> Structurer (Schema + Pydantic) -> Writer (Supabase).
     4. Provides fault-isolated execution with a complete audit summary.
     """
     print("\n=======================================================")
     print("[START] Starting Autonomous Scholarship Research Cycle")
+    print(f"[MODEL] {describe_models()}")
     print("=======================================================\n")
 
     # Read live online catalog
@@ -52,6 +55,7 @@ def run_autonomous_cycle(doc_url: str | None = None, limit: int = 5) -> dict[str
     created_count = 0
     updated_count = 0
     failed_count = 0
+    consecutive_model_unavailable = 0
     aborted: str | None = None
 
     # Execute pipeline per scholarship with fault isolation
@@ -61,10 +65,10 @@ def run_autonomous_cycle(doc_url: str | None = None, limit: int = 5) -> dict[str
 
         try:
             # 1. Researcher Agent
-            print("  [1/3 Researcher] Searching live web for official details...")
+            print("  [1/3 Researcher] Searching the web through Tavily for official details...")
             research_data = research_scholarship(target_name)
             sources_found = len(research_data.get("sources", []))
-            print(f"        Found {sources_found} grounded sources.")
+            print(f"        Found {sources_found} search results.")
 
             # 2. Structurer Agent
             print("  [2/3 Structurer] Extracting schema and validating Pydantic constraints...")
@@ -72,6 +76,8 @@ def run_autonomous_cycle(doc_url: str | None = None, limit: int = 5) -> dict[str
             if not structured_record:
                 print("        [FAILED] Validation failed: insufficient verified data.")
                 failed_count += 1
+                consecutive_model_unavailable = 0
+                record_failure(target_name)
                 results.append({"name": target_name, "status": "validation_failed"})
                 continue
 
@@ -79,15 +85,19 @@ def run_autonomous_cycle(doc_url: str | None = None, limit: int = 5) -> dict[str
             print(f"  [3/3 Writer] Persisting '{structured_record.name}' to Supabase...")
             write_result = write_scholarship(structured_record)
             write_status = write_result.get("status")
+            consecutive_model_unavailable = 0
 
             if write_status == "created":
                 created_count += 1
+                clear_failure(target_name)
                 print(f"        [SUCCESS] Created new row (ID: {write_result.get('id')}).")
             elif write_status == "updated":
                 updated_count += 1
+                clear_failure(target_name)
                 print(f"        [SUCCESS] Refreshed existing row (ID: {write_result.get('id')}).")
             else:
                 failed_count += 1
+                record_failure(target_name)
                 print(f"        [REJECTED] Save rejected: {write_result.get('reason')}")
 
             results.append({
@@ -110,8 +120,29 @@ def run_autonomous_cycle(doc_url: str | None = None, limit: int = 5) -> dict[str
             print(f"  [QUOTA] Gemini quota exhausted, aborting cycle: {e}")
             print(f"  [QUOTA] Skipping remaining {skipped} item(s) in this batch.")
             break
+        except SearchProviderUnavailable as e:
+            failed_count += 1
+            aborted = "search_provider_unavailable"
+            skipped = len(batch) - idx
+            results.append({"name": target_name, "status": "search_unavailable", "error": str(e)})
+            print(f"  [SEARCH] Search provider unavailable, aborting cycle: {e}")
+            print(f"  [SEARCH] Skipping remaining {skipped} item(s) in this batch.")
+            break
+        except ModelUnavailable as e:
+            failed_count += 1
+            consecutive_model_unavailable += 1
+            results.append({"name": target_name, "status": "model_unavailable", "error": str(e)})
+            print(f"  [MODEL] Gemini unavailable for '{target_name}', not a validation failure: {e}")
+            if consecutive_model_unavailable >= 2:
+                aborted = "model_unavailable"
+                skipped = len(batch) - idx
+                print(f"  [MODEL] {consecutive_model_unavailable} consecutive ModelUnavailable errors, aborting cycle.")
+                print(f"  [MODEL] Skipping remaining {skipped} item(s) in this batch.")
+                break
         except Exception as e:
             failed_count += 1
+            consecutive_model_unavailable = 0
+            record_failure(target_name)
             print(f"  [ERROR] Error processing '{target_name}': {type(e).__name__}: {e}")
             results.append({"name": target_name, "status": "error", "error": str(e)})
             # Cooling off on error to recover from any API quota or network blip

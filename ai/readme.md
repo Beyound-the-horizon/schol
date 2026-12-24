@@ -19,6 +19,14 @@ FastAPI provides automatic interactive API documentation:
 ### CORS Policy
 Cross-Origin Resource Sharing is enabled for all origins (`*`), allowing your React frontend ([`schol-api.vercel.app`](https://schol-api.vercel.app/)) and local Vite development (`localhost:5173`) to call the API without proxy or CORS issues.
 
+### Environment Variables
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `GOOGLE_GEMINI_API` | *(required)* | Google Gemini API key (`GEMINI_API_KEY` is also accepted as a fallback) |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Primary Gemini model used by the API and research agents |
+| `GEMINI_FALLBACK_MODEL` | `gemini-2.5-flash-lite` | Fallback Gemini model used by the research and structurer agents on quota/5xx errors |
+| `TAVILY_API_KEY` | *(required for research)* | Tavily Search API key used by the autonomous research agent |
+
 ---
 
 ## 2. API Endpoints Overview
@@ -63,7 +71,7 @@ Verifies whether the FastAPI backend is operational and identifies the configure
 {
   "status": "healthy",
   "service": "Scholarship AI Intelligence API",
-  "model": "gemini-3.8-flash",
+  "model": "gemini-2.5-flash",
   "api_version": "v1"
 }
 ```

@@ -64,6 +64,14 @@ def main():
         print("[Runner] [QUOTA] Cycle aborted early due to Gemini API quota exhaustion (429 RESOURCE_EXHAUSTED).")
         sys.exit(2)
 
+    if summary.get("aborted") == "search_provider_unavailable":
+        print("[Runner] [SEARCH] Cycle aborted early because the search provider (Tavily) is unavailable.")
+        sys.exit(3)
+
+    if summary.get("aborted") == "model_unavailable":
+        print("[Runner] [MODEL] Cycle aborted early due to consecutive Gemini unavailability errors (5xx / UNAVAILABLE).")
+        sys.exit(4)
+
     if summary.get("failed", 0) > 0 and summary.get("created", 0) == 0 and summary.get("updated", 0) == 0:
         print("[Runner] Warning: No records were created or updated in this cycle.")
         sys.exit(1)

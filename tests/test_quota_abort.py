@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 os.environ["GOOGLE_GEMINI_API"] = "test-dummy-key"
 os.environ["TAVILY_API_KEY"] = "test-dummy-tavily-key"
+os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://user:pass@localhost:5432/postgres")
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -15,7 +16,7 @@ from langchain_google_genai.chat_models import GoogleRateLimitError
 from tenacity import wait_none
 
 from core.agents import researcher, structurer, workflow
-from core.agents.errors import QuotaExhausted
+from core.agents.errors import ModelUnavailable, QuotaExhausted
 
 
 def _make_client_error(code: int, message: str, status: str) -> ClientError:
@@ -32,11 +33,16 @@ def _make_server_error(code: int, message: str, status: str) -> ServerError:
     )
 
 
+def _reset_structurer_fallback() -> None:
+    structurer._fallback_structured_llm = None
+    structurer._fallback_model_built = None
+
+
 def test_researcher_429_raises_quota_exhausted_without_retry() -> None:
     err_429 = _make_client_error(429, "Quota exceeded", "RESOURCE_EXHAUSTED")
     with (
-        patch.object(researcher.research_scholarship.retry, "wait", wait_none()),
-        patch.object(researcher.tavily_client, "search", return_value={"results": []}),
+        patch.object(researcher._generate_primary.retry, "wait", wait_none()),
+        patch.object(researcher.tavily_client, "search", return_value={"results": []}) as mock_search,
         patch.object(researcher.client.models, "generate_content", side_effect=err_429) as mock_gen,
     ):
         try:
@@ -47,14 +53,15 @@ def test_researcher_429_raises_quota_exhausted_without_retry() -> None:
         else:
             raise AssertionError("Expected QuotaExhausted to be raised")
 
-    assert mock_gen.call_count == 1
+    assert mock_search.call_count == 1
+    assert mock_gen.call_count == 2  # 1 primary + 1 fallback
 
 
 def test_researcher_non_429_client_error_not_retried() -> None:
     err_400 = _make_client_error(400, "Invalid argument", "INVALID_ARGUMENT")
     with (
-        patch.object(researcher.research_scholarship.retry, "wait", wait_none()),
-        patch.object(researcher.tavily_client, "search", return_value={"results": []}),
+        patch.object(researcher._generate_primary.retry, "wait", wait_none()),
+        patch.object(researcher.tavily_client, "search", return_value={"results": []}) as mock_search,
         patch.object(researcher.client.models, "generate_content", side_effect=err_400) as mock_gen,
     ):
         try:
@@ -64,24 +71,26 @@ def test_researcher_non_429_client_error_not_retried() -> None:
         else:
             raise AssertionError("Expected ClientError to be re-raised unchanged")
 
+    assert mock_search.call_count == 1
     assert mock_gen.call_count == 1
 
 
 def test_researcher_503_retries_three_times() -> None:
     err_503 = _make_server_error(503, "Service unavailable", "UNAVAILABLE")
     with (
-        patch.object(researcher.research_scholarship.retry, "wait", wait_none()),
-        patch.object(researcher.tavily_client, "search", return_value={"results": []}),
+        patch.object(researcher._generate_primary.retry, "wait", wait_none()),
+        patch.object(researcher.tavily_client, "search", return_value={"results": []}) as mock_search,
         patch.object(researcher.client.models, "generate_content", side_effect=err_503) as mock_gen,
     ):
         try:
             researcher.research_scholarship("Test Scholarship")
-        except ServerError as exc:
-            assert exc is err_503
+        except ModelUnavailable as exc:
+            assert exc.__cause__ is err_503
         else:
-            raise AssertionError("Expected ServerError after retries exhausted")
+            raise AssertionError("Expected ModelUnavailable after retries and fallback exhausted")
 
-    assert mock_gen.call_count == 3
+    assert mock_search.call_count == 1
+    assert mock_gen.call_count == 4  # 3 primary attempts + 1 fallback
 
 
 def test_structurer_max_retries_is_one() -> None:
@@ -89,10 +98,16 @@ def test_structurer_max_retries_is_one() -> None:
 
 
 def test_structurer_rate_limit_error_raises_quota_exhausted() -> None:
+    _reset_structurer_fallback()
     err = GoogleRateLimitError("Rate limit exceeded")
-    mock_llm = MagicMock()
-    mock_llm.invoke.side_effect = err
-    with patch.object(structurer, "structured_llm", mock_llm):
+    mock_primary = MagicMock()
+    mock_primary.invoke.side_effect = err
+    mock_fallback = MagicMock()
+    mock_fallback.invoke.side_effect = err
+    with (
+        patch.object(structurer, "structured_llm", mock_primary),
+        patch.object(structurer, "_build_structured_llm", return_value=mock_fallback),
+    ):
         try:
             structurer.structure_scholarship({"target_name": "Test", "report": "r", "sources": []})
         except QuotaExhausted as exc:
@@ -102,10 +117,16 @@ def test_structurer_rate_limit_error_raises_quota_exhausted() -> None:
 
 
 def test_structurer_client_error_429_raises_quota_exhausted() -> None:
+    _reset_structurer_fallback()
     err = _make_client_error(429, "Quota exceeded", "RESOURCE_EXHAUSTED")
-    mock_llm = MagicMock()
-    mock_llm.invoke.side_effect = err
-    with patch.object(structurer, "structured_llm", mock_llm):
+    mock_primary = MagicMock()
+    mock_primary.invoke.side_effect = err
+    mock_fallback = MagicMock()
+    mock_fallback.invoke.side_effect = err
+    with (
+        patch.object(structurer, "structured_llm", mock_primary),
+        patch.object(structurer, "_build_structured_llm", return_value=mock_fallback),
+    ):
         try:
             structurer.structure_scholarship({"target_name": "Test", "report": "r", "sources": []})
         except QuotaExhausted as exc:
@@ -115,10 +136,16 @@ def test_structurer_client_error_429_raises_quota_exhausted() -> None:
 
 
 def test_structurer_message_fallback_raises_quota_exhausted() -> None:
+    _reset_structurer_fallback()
     err = RuntimeError("Upstream error: RESOURCE_EXHAUSTED")
-    mock_llm = MagicMock()
-    mock_llm.invoke.side_effect = err
-    with patch.object(structurer, "structured_llm", mock_llm):
+    mock_primary = MagicMock()
+    mock_primary.invoke.side_effect = err
+    mock_fallback = MagicMock()
+    mock_fallback.invoke.side_effect = err
+    with (
+        patch.object(structurer, "structured_llm", mock_primary),
+        patch.object(structurer, "_build_structured_llm", return_value=mock_fallback),
+    ):
         try:
             structurer.structure_scholarship({"target_name": "Test", "report": "r", "sources": []})
         except QuotaExhausted as exc:
@@ -128,6 +155,7 @@ def test_structurer_message_fallback_raises_quota_exhausted() -> None:
 
 
 def test_structurer_non_quota_error_returns_none() -> None:
+    _reset_structurer_fallback()
     err = ValueError("Schema mismatch")
     mock_llm = MagicMock()
     mock_llm.invoke.side_effect = err
@@ -149,6 +177,8 @@ def test_workflow_aborts_on_first_quota_exhausted() -> None:
         patch.object(workflow, "research_scholarship", side_effect=QuotaExhausted("429 quota hit")) as mock_res,
         patch.object(workflow, "structure_scholarship") as mock_struct,
         patch.object(workflow, "write_scholarship") as mock_write,
+        patch.object(workflow, "record_failure") as mock_record,
+        patch.object(workflow, "clear_failure") as mock_clear,
         patch.object(workflow.time, "sleep") as mock_sleep,
     ):
         summary = workflow.run_autonomous_cycle(limit=5)
@@ -157,6 +187,8 @@ def test_workflow_aborts_on_first_quota_exhausted() -> None:
     mock_res.assert_called_once_with("Scholarship 1")
     mock_struct.assert_not_called()
     mock_write.assert_not_called()
+    mock_record.assert_not_called()
+    mock_clear.assert_not_called()
     mock_sleep.assert_not_called()
     assert summary["batch_size"] == 5
     assert summary["failed"] == 1
@@ -192,6 +224,8 @@ def test_workflow_non_quota_error_continues_to_next_item() -> None:
             "write_scholarship",
             return_value={"status": "created", "id": 1, "official_url": "https://example.org"},
         ) as mock_write,
+        patch.object(workflow, "record_failure") as mock_record,
+        patch.object(workflow, "clear_failure") as mock_clear,
         patch.object(workflow.time, "sleep") as mock_sleep,
     ):
         summary = workflow.run_autonomous_cycle(limit=2)
@@ -200,6 +234,8 @@ def test_workflow_non_quota_error_continues_to_next_item() -> None:
     assert mock_struct.call_count == 1
     assert mock_write.call_count == 1
     assert mock_sleep.call_count == 1
+    mock_record.assert_called_once_with("Scholarship 1")
+    mock_clear.assert_called_once_with("Scholarship 2")
     assert summary["failed"] == 1
     assert summary["created"] == 1
     assert summary.get("aborted") is None

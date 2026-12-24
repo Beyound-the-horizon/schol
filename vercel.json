@@ -3,15 +3,10 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "functions": {
-    "api/main.py": {
-      "includeFiles": "api/**"
-    }
-  },
   "rewrites": [
     {
-      "source": "/api/(.*)",
-      "destination": "/api/main.py"
+      "source": "/api/v1/:path*",
+      "destination": "https://schol-api.vercel.app/api/v1/:path*"
     },
     {
       "source": "/(.*)",

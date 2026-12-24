@@ -1,11 +1,23 @@
+# Backend & non-frontend files (frontend-only Vercel deployment)
+api
+ai
+core
+requirements.txt
+supabase
+Dockerfile
+.dockerignore
+render.yaml
+server.js
+cloudrun
+.github
+
+# Tests, tooling & local artifacts
 node_modules
 .venv
 __pycache__
 *.pyc
 tests
+test_*.py
 .vscode
 .agents
 .git
-cloudrun
-.github
-test_*.py

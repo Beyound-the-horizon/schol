@@ -1,22 +1,22 @@
-
 import os
-from dotenv import load_dotenv
-from langchain_tavily import TavilySearch
+from dotenv import find_dotenv, load_dotenv
+from tavily import TavilyClient
 
-load_dotenv()
+load_dotenv(find_dotenv())
 
-if not os.getenv("TAVILY_API_KEY"):
+api_key = os.getenv("TAVILY_API_KEY")
+if not api_key:
     raise ValueError("TAVILY_API_KEY is missing from .env")
 
-search = TavilySearch(
-    max_results=3,
-    topic="general",
-)
+client = TavilyClient(api_key=api_key)
 
 try:
-    result = search.invoke({
-        "query": "official Erasmus Mundus Joint Masters scholarship 2027"
-    })
+    result = client.search(
+        query="official Erasmus Mundus Joint Masters scholarship 2027",
+        search_depth="basic",
+        max_results=3,
+        topic="general",
+    )
     print(result)
 except Exception as e:
     print(f"Search failed: {type(e).__name__}: {e}")

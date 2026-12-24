@@ -5,7 +5,11 @@ load_dotenv(find_dotenv())
 
 # LLM Configuration
 GEMINI_API_KEY = os.getenv("GOOGLE_GEMINI_API") or os.getenv("GEMINI_API_KEY")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+try:
+    from core.agents.models import get_primary_model
+    GEMINI_MODEL = get_primary_model()
+except ImportError:
+    GEMINI_MODEL = (os.getenv("GEMINI_MODEL") or "").strip() or "gemini-2.5-flash"
 
 # API Configuration
 API_V1_PREFIX = "/api/v1"

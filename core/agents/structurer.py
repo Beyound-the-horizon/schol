@@ -1,21 +1,43 @@
 import os
 from typing import Any
+from urllib.parse import urlparse
 from dotenv import load_dotenv, find_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
+from pydantic import HttpUrl, ValidationError
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 try:
-    from core.agents.errors import QuotaExhausted
+    from core.agents.errors import ModelUnavailable, QuotaExhausted
+    from core.agents.models import get_fallback_model, get_primary_model
     from core.schemas import ScholarshipCreate
 except ImportError:
-    from agents.errors import QuotaExhausted
+    from agents.errors import ModelUnavailable, QuotaExhausted
+    from agents.models import get_fallback_model, get_primary_model
     from schemas import ScholarshipCreate
 
 _QUOTA_ERROR_TYPES: tuple[type[BaseException], ...] = (QuotaExhausted,)
+_UNAVAILABLE_ERROR_TYPES: tuple[type[BaseException], ...] = (ModelUnavailable,)
 
 try:
     from google.api_core.exceptions import ResourceExhausted as _ResourceExhausted
 
     _QUOTA_ERROR_TYPES = (*_QUOTA_ERROR_TYPES, _ResourceExhausted)
+except ImportError:
+    pass
+
+try:
+    from google.api_core.exceptions import (
+        DeadlineExceeded as _DeadlineExceeded,
+        InternalServerError as _InternalServerError,
+        ServiceUnavailable as _ServiceUnavailable,
+    )
+
+    _UNAVAILABLE_ERROR_TYPES = (
+        *_UNAVAILABLE_ERROR_TYPES,
+        _ServiceUnavailable,
+        _InternalServerError,
+        _DeadlineExceeded,
+    )
 except ImportError:
     pass
 
@@ -30,6 +52,23 @@ try:
     from google.genai.errors import ClientError as _GenAIClientError
 except ImportError:
     _GenAIClientError = None  # type: ignore[assignment]
+
+try:
+    from google.genai.errors import ServerError as _GenAIServerError
+except ImportError:
+    _GenAIServerError = None  # type: ignore[assignment]
+
+_EXCLUDED_HOSTS = frozenset({
+    "wikipedia.org",
+    "linkedin.com",
+    "facebook.com",
+    "twitter.com",
+    "x.com",
+    "youtube.com",
+    "reddit.com",
+    "quora.com",
+    "medium.com",
+})
 
 
 def _is_quota_error(exc: BaseException) -> bool:
@@ -47,23 +86,99 @@ def _is_quota_error(exc: BaseException) -> bool:
         current = current.__cause__
     return False
 
-load_dotenv(find_dotenv())
 
+def _is_unavailable_error(exc: BaseException) -> bool:
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, _UNAVAILABLE_ERROR_TYPES):
+            return True
+        if _GenAIServerError is not None and isinstance(current, _GenAIServerError):
+            return True
+        msg = str(current)
+        msg_upper = msg.upper()
+        if (
+            "503" in msg
+            or "UNAVAILABLE" in msg_upper
+            or ("500" in msg and "INTERNAL" in msg_upper)
+            or "high demand" in msg.lower()
+        ):
+            return True
+        current = current.__cause__
+    return False
+
+
+def _is_excluded_host(host: str) -> bool:
+    return any(host == bad or host.endswith("." + bad) for bad in _EXCLUDED_HOSTS)
+
+
+def _pick_official_source(sources: list[str] | None) -> str | None:
+    """Return the first trustworthy official source URL, or None if none qualify."""
+    for source in sources or []:
+        if not isinstance(source, str):
+            continue
+        candidate = source.strip()
+        if not candidate:
+            continue
+        parsed = urlparse(candidate)
+        if parsed.scheme not in ("http", "https"):
+            continue
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if not host or _is_excluded_host(host):
+            continue
+        if host.endswith((".edu", ".gov", ".org")) or any(
+            marker in host for marker in (".ac.", ".edu.", ".gov.")
+        ):
+            return candidate
+    return None
+
+
+load_dotenv(find_dotenv())
 
 api_key = os.getenv("GOOGLE_GEMINI_API") or os.getenv("GEMINI_API_KEY")
 if not api_key:
     raise ValueError("GOOGLE_GEMINI_API is missing from .env")
 
-model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
-llm = ChatGoogleGenerativeAI(
-    model=model_name,
-    google_api_key=api_key,
-    temperature=0.0,
-    max_retries=1,
-)
+def _build_llm(target_model: str) -> ChatGoogleGenerativeAI:
+    return ChatGoogleGenerativeAI(
+        model=target_model,
+        google_api_key=api_key,
+        temperature=0.0,
+        max_retries=1,
+    )
 
+
+def _build_structured_llm(target_model: str):
+    return _build_llm(target_model).with_structured_output(ScholarshipCreate)
+
+
+model_name = get_primary_model()
+llm = _build_llm(model_name)
 structured_llm = llm.with_structured_output(ScholarshipCreate)
+
+_fallback_structured_llm: Any | None = None
+_fallback_model_built: str | None = None
+
+
+def _get_fallback_structured_llm(target_model: str):
+    global _fallback_structured_llm, _fallback_model_built
+    if _fallback_structured_llm is None or _fallback_model_built != target_model:
+        _fallback_structured_llm = _build_structured_llm(target_model)
+        _fallback_model_built = target_model
+    return _fallback_structured_llm
+
+
+@retry(
+    retry=retry_if_exception(_is_unavailable_error),
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=3, min=5, max=60),
+    reraise=True,
+)
+def _invoke_primary(prompt: str):
+    return structured_llm.invoke(prompt)
+
 
 STRUCTURER_SYSTEM_PROMPT = """You are a rigorous academic data extraction and structuring agent.
 Your task is to take an unstructured scholarship research report and map it strictly into the ScholarshipCreate schema.
@@ -81,7 +196,7 @@ Strict Schema Rules:
 
 def structure_scholarship(research_data: dict[str, Any]) -> ScholarshipCreate | None:
     """
-    Converts unstructured research report and grounding sources into a validated
+    Converts unstructured research report and search sources into a validated
     ScholarshipCreate Pydantic schema.
     """
     target_name = research_data.get("target_name", "Unknown Scholarship")
@@ -100,27 +215,54 @@ Verified Source Links:
 
 Extract the scholarship information and return the structured ScholarshipCreate record."""
 
+    primary_model = get_primary_model()
+    fallback_model = get_fallback_model()
+
     try:
-        result: ScholarshipCreate = structured_llm.invoke(prompt)
+        result: ScholarshipCreate = _invoke_primary(prompt)
+    except Exception as primary_exc:
+        if _is_quota_error(primary_exc) or _is_unavailable_error(primary_exc):
+            print(f"  [FALLBACK] {primary_model} unavailable, retrying with {fallback_model}")
+            try:
+                fallback_runnable = _get_fallback_structured_llm(fallback_model)
+                result = fallback_runnable.invoke(prompt)
+            except QuotaExhausted:
+                raise
+            except ModelUnavailable:
+                raise
+            except Exception as fb_exc:
+                if _is_quota_error(fb_exc):
+                    raise QuotaExhausted(str(fb_exc)) from fb_exc
+                if _is_unavailable_error(fb_exc):
+                    raise ModelUnavailable(str(fb_exc)) from fb_exc
+                if isinstance(fb_exc, ValidationError) or (
+                    _GenAIClientError is None or not isinstance(fb_exc, _GenAIClientError)
+                ):
+                    print(f"[Structurer] Validation failed for '{target_name}': {type(fb_exc).__name__}: {fb_exc}")
+                else:
+                    print(f"[Structurer] API error for '{target_name}': {type(fb_exc).__name__}: {fb_exc}")
+                return None
+        elif isinstance(primary_exc, ValidationError) or (
+            _GenAIClientError is None or not isinstance(primary_exc, _GenAIClientError)
+        ):
+            print(f"[Structurer] Validation failed for '{target_name}': {type(primary_exc).__name__}: {primary_exc}")
+            return None
+        else:
+            print(f"[Structurer] API error for '{target_name}': {type(primary_exc).__name__}: {primary_exc}")
+            return None
 
-        
+    try:
         validated = ScholarshipCreate.model_validate(result)
-
-        # Ensure official_url is populated from sources if model omitted it
-        if not validated.official_url and sources:
-            for source in sources:
-                if not source.startswith("https://vertexaisearch"):
-                    try:
-                        validated.official_url = source
-                        break
-                    except Exception:
-                        continue
-
-        return validated
-    except QuotaExhausted:
-        raise
-    except Exception as e:
-        if _is_quota_error(e):
-            raise QuotaExhausted(str(e)) from e
-        print(f"[Structurer] Validation failed for '{target_name}': {type(e).__name__}: {e}")
+    except Exception as val_exc:
+        print(f"[Structurer] Validation failed for '{target_name}': {type(val_exc).__name__}: {val_exc}")
         return None
+
+    if not validated.official_url and sources:
+        picked = _pick_official_source(sources)
+        if picked:
+            try:
+                validated.official_url = HttpUrl(picked)
+            except Exception:
+                pass
+
+    return validated

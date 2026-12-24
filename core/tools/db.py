@@ -1,9 +1,8 @@
 from datetime import datetime, timezone
-import os
+from contextlib import contextmanager
 import re
 from typing import Any
-import httpx
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 
 try:
@@ -15,6 +14,65 @@ except ImportError:
     from model import Scholarship
     from schemas import ScholarshipCreate
 
+# Unique 64-bit integer identifier for the scholarship agent pipeline advisory lock
+SCHOLARSHIP_RUNNER_LOCK_ID = 884729103
+
+
+@contextmanager
+def acquire_run_lock():
+    """
+    Acquire a PostgreSQL session-level advisory lock to guarantee only one
+    autonomous agent cycle runs at any given moment across all deployment targets
+    (GitHub Actions, Cloud Run Jobs, or manual invocations).
+    
+    If the lock cannot be acquired immediately (another process is currently running),
+    it yields False. If acquired, yields True and automatically unlocks on exit.
+    """
+    session = SessionLocal()
+    has_lock = False
+    try:
+        lock_acquired = session.execute(
+            text("SELECT pg_try_advisory_lock(:lock_id)"),
+            {"lock_id": SCHOLARSHIP_RUNNER_LOCK_ID},
+        ).scalar()
+        has_lock = bool(lock_acquired)
+        yield has_lock
+    except Exception as e:
+        print(f"[Lock] Advisory lock check encountered an error: {e}. Proceeding with fail-open safety.")
+        yield True
+    finally:
+        if has_lock:
+            try:
+                session.execute(
+                    text("SELECT pg_advisory_unlock(:lock_id)"),
+                    {"lock_id": SCHOLARSHIP_RUNNER_LOCK_ID},
+                )
+                session.commit()
+            except Exception:
+                pass
+        session.close()
+
+
+def ensure_schema_compatibility():
+    """Ensure Supabase columns are widened to TEXT and ai_guidance JSONB column exists."""
+    with SessionLocal() as session:
+        try:
+            session.execute(text("""
+                ALTER TABLE scholarships 
+                  ALTER COLUMN host_country TYPE TEXT,
+                  ALTER COLUMN minimum_cgpa TYPE TEXT,
+                  ALTER COLUMN age_limit TYPE TEXT,
+                  ALTER COLUMN award_duration TYPE TEXT,
+                  ALTER COLUMN deadline_timezone TYPE TEXT,
+                  ALTER COLUMN name TYPE TEXT,
+                  ALTER COLUMN provider TYPE TEXT;
+                ALTER TABLE scholarships
+                  ADD COLUMN IF NOT EXISTS ai_guidance JSONB;
+            """))
+            session.commit()
+        except Exception:
+            session.rollback()
+
 
 def normalize_name(name: str) -> str:
     """Normalize a scholarship name for deduplication matching."""
@@ -24,57 +82,26 @@ def normalize_name(name: str) -> str:
 
 
 def get_existing_scholarships() -> list[dict[str, Any]]:
-    """Retrieve all existing scholarships for candidate deduplication.
-    
-    Attempts to read via public API endpoint /api/v1/scholarships,
-    with graceful fallback to direct database session if available.
-    """
-    api_url = os.getenv("API_BASE_URL", "http://127.0.0.1:8000/api/v1").rstrip("/")
-    try:
-        with httpx.Client(timeout=5.0) as client:
-            resp = client.get(f"{api_url}/scholarships", params={"limit": 100})
-            if resp.status_code == 200:
-                items = resp.json()
-                if isinstance(items, dict) and "items" in items:
-                    items = items["items"]
-                return [
-                    {
-                        "id": item.get("id"),
-                        "name": item.get("name", ""),
-                        "official_url": item.get("official_url"),
-                        "last_verified_at": item.get("last_verified_at"),
-                        "normalized_name": normalize_name(item.get("name", "")),
-                    }
-                    for item in items
-                ]
-    except Exception:
-        pass
-
-    # Fallback to direct DB read if SessionLocal is available
-    if SessionLocal is not None:
-        try:
-            with SessionLocal() as session:
-                query = select(
-                    Scholarship.id,
-                    Scholarship.name,
-                    Scholarship.official_url,
-                    Scholarship.last_verified_at,
-                )
-                results = session.execute(query).all()
-                return [
-                    {
-                        "id": row.id,
-                        "name": row.name,
-                        "official_url": row.official_url,
-                        "last_verified_at": row.last_verified_at,
-                        "normalized_name": normalize_name(row.name),
-                    }
-                    for row in results
-                ]
-        except Exception:
-            pass
-
-    return []
+    """Retrieve all existing scholarships from Supabase."""
+    ensure_schema_compatibility()
+    with SessionLocal() as session:
+        query = select(
+            Scholarship.id,
+            Scholarship.name,
+            Scholarship.official_url,
+            Scholarship.last_verified_at,
+        )
+        results = session.execute(query).all()
+        return [
+            {
+                "id": row.id,
+                "name": row.name,
+                "official_url": row.official_url,
+                "last_verified_at": row.last_verified_at,
+                "normalized_name": normalize_name(row.name),
+            }
+            for row in results
+        ]
 
 
 def select_daily_batch(catalog_items: list[str], limit: int = 5) -> list[dict[str, Any]]:

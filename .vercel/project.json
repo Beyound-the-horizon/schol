@@ -1,0 +1,16 @@
+{
+  "projectId": "prj_O6bQWNF6hczGmiFDWG8tjQ6lTjWy",
+  "orgId": "team_oUkebiKSjHaFAzy3hZmB4Fns",
+  "projectName": "schol",
+  "settings": {
+    "createdAt": 1794383905566,
+    "framework": "vite",
+    "devCommand": null,
+    "installCommand": null,
+    "buildCommand": "npm run build",
+    "outputDirectory": "dist",
+    "rootDirectory": null,
+    "directoryListing": false,
+    "nodeVersion": "26.x"
+  }
+}

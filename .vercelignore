@@ -6,3 +6,6 @@ tests
 .vscode
 .agents
 .git
+cloudrun
+.github
+test_*.py

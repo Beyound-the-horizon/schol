@@ -35,7 +35,6 @@ def convert_to_export_url(url: str) -> str:
 def parse_numbered_list(text: str) -> list[str]:
     """
     Parse a numbered or bulleted list of scholarships from plain text.
-
     """
     scholarships = []
     seen = set()

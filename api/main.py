@@ -12,6 +12,7 @@ from api.routers.health import router as health_router
 from api.routers.ingestion import router as ingestion_router
 from api.routers.scholarships import router as scholarships_router
 from api.routers.admin import router as admin_router
+from api.routers.guidance import router as guidance_router
 
 # Configure logging
 logging.basicConfig(
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
     app.include_router(scholarships_router, prefix=settings.api_prefix)
     app.include_router(ingestion_router, prefix=settings.api_prefix)
     app.include_router(admin_router, prefix=settings.api_prefix)
+    app.include_router(guidance_router, prefix=settings.api_prefix)
 
     # Global unhandled exception handler
     @app.exception_handler(Exception)

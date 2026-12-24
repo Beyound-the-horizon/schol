@@ -4,9 +4,48 @@ from dotenv import load_dotenv, find_dotenv
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 try:
+    from core.agents.errors import QuotaExhausted
     from core.schemas import ScholarshipCreate
 except ImportError:
+    from agents.errors import QuotaExhausted
     from schemas import ScholarshipCreate
+
+_QUOTA_ERROR_TYPES: tuple[type[BaseException], ...] = (QuotaExhausted,)
+
+try:
+    from google.api_core.exceptions import ResourceExhausted as _ResourceExhausted
+
+    _QUOTA_ERROR_TYPES = (*_QUOTA_ERROR_TYPES, _ResourceExhausted)
+except ImportError:
+    pass
+
+try:
+    from langchain_core.exceptions import ModelRateLimitError as _ModelRateLimitError
+
+    _QUOTA_ERROR_TYPES = (*_QUOTA_ERROR_TYPES, _ModelRateLimitError)
+except ImportError:
+    pass
+
+try:
+    from google.genai.errors import ClientError as _GenAIClientError
+except ImportError:
+    _GenAIClientError = None  # type: ignore[assignment]
+
+
+def _is_quota_error(exc: BaseException) -> bool:
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, _QUOTA_ERROR_TYPES):
+            return True
+        if _GenAIClientError is not None and isinstance(current, _GenAIClientError) and current.code == 429:
+            return True
+        msg = str(current)
+        if "429" in msg or "RESOURCE_EXHAUSTED" in msg.upper():
+            return True
+        current = current.__cause__
+    return False
 
 load_dotenv(find_dotenv())
 
@@ -15,11 +54,13 @@ api_key = os.getenv("GOOGLE_GEMINI_API") or os.getenv("GEMINI_API_KEY")
 if not api_key:
     raise ValueError("GOOGLE_GEMINI_API is missing from .env")
 
+model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 llm = ChatGoogleGenerativeAI(
-    model="gemini-2.5-flash",
+    model=model_name,
     google_api_key=api_key,
     temperature=0.0,
+    max_retries=1,
 )
 
 structured_llm = llm.with_structured_output(ScholarshipCreate)
@@ -76,6 +117,10 @@ Extract the scholarship information and return the structured ScholarshipCreate 
                         continue
 
         return validated
+    except QuotaExhausted:
+        raise
     except Exception as e:
+        if _is_quota_error(e):
+            raise QuotaExhausted(str(e)) from e
         print(f"[Structurer] Validation failed for '{target_name}': {type(e).__name__}: {e}")
         return None

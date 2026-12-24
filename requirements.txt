@@ -1,9 +1,14 @@
-python=3.13
-fastapi "uvicorn[standard]"
-sqlalchemy "psycopg[binary]"
+google-genai>=1.0.0
+langchain-google-genai>=2.0.0
+langchain>=0.3.0
+tavily-python>=0.8.5
+langchain-tavily>=0.2.18
+pydantic
 pydantic-settings
-langchain
-langchain-google-genai
-langchain-community
-genai
-ddgs
+sqlalchemy>=2.0.0
+psycopg[binary]>=3.1.0
+requests>=2.31.0
+tenacity>=8.2.0
+python-dotenv>=1.0.0
+fastapi>=0.110.0
+uvicorn[standard]>=0.28.0
